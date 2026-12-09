@@ -1,0 +1,487 @@
+// Sheets and tabs: verse context, book picker, search, plans, highlights, progress.
+import { CFG, BOOKS, DATA, TOTAL_CHAPTERS, book, refId, refTitle, verseRef, guzikURL, parseReference, loadCrossRefs, parseCrossRef, bg } from "./data.js";
+import * as API from "./api.js";
+import * as S from "./store.js";
+import * as Feed from "./feed.js";
+import { h, icon, openSheet, segmented, toast, copyToClipboard, confirmBox, ring, closeAllSheets } from "./ui.js";
+
+// =====================================================================
+// Verse sheet: Chapter · Study · Book · Guzik
+// =====================================================================
+export function openVerseSheet(v, { onReadHere } = {}) {
+  const sheet = openSheet({
+    title: `${verseRef(v)} ${CFG.translation}`,
+    full: true,
+    left: onReadHere ? h("button.sheet-link", { onclick: () => { closeAllSheets(); onReadHere(); } }, "Read Here") : null,
+  });
+  const content = h("div.tab-content");
+  const tabs = segmented([["chapter", "Chapter"], ["study", "Study"], ["book", "Book"], ["guzik", "Guzik"]], "chapter", show);
+  sheet.setBody(h("div", h("div.seg-wrap", tabs), content));
+
+  function show(tab) {
+    content.textContent = "";
+    if (tab === "chapter") content.append(chapterReader(v));
+    if (tab === "study") content.append(studyView(v));
+    if (tab === "book") content.append(bookBackground(v.b));
+    if (tab === "guzik") content.append(guzikView(v));
+  }
+  show("chapter");
+}
+
+function chapterReader(v) {
+  const wrap = h("div.reader", h("div.spinner"));
+  API.chapter({ b: v.b, c: v.c }).then(c => {
+    API.trackView(c.fumsToken);
+    wrap.textContent = "";
+    for (const x of c.verses) {
+      if (x.heading) wrap.append(h("h3.reader-heading", x.heading));
+      const row = h(`p.reader-verse${x.id === v.id ? ".current" : ""}${S.isHighlighted(x.id) ? ".hl" : ""}`,
+        h("sup", String(x.n)), " ", x.text.replace(/\n/g, " "));
+      let t = null;
+      row.addEventListener("click", () => {
+        if (t) { clearTimeout(t); t = null; S.toggleHighlight(x); row.classList.toggle("hl", S.isHighlighted(x.id)); Feed.refreshHighlights(); return; }
+        t = setTimeout(() => (t = null), 280);
+      });
+      wrap.append(row);
+    }
+    wrap.append(h("p.hint", "Double-tap a verse to highlight it."));
+    requestAnimationFrame(() => wrap.querySelector(".current")?.scrollIntoView({ block: "center" }));
+  }).catch(e => { wrap.textContent = e.message; });
+  return wrap;
+}
+
+function studyView(v) {
+  const list = h("div.xref-list", h("div.spinner"));
+  loadCrossRefs().then(table => {
+    list.textContent = "";
+    const raw = (table || {})[`${v.b}.${v.c}.${v.n}`];
+    const refs = raw ? raw.split(";").map(parseCrossRef).filter(Boolean) : [];
+    if (!refs.length) list.append(h("p.muted", "No cross-references for this verse."));
+    refs.forEach(x => list.append(crossRefRow(x)));
+  });
+  return h("div.study",
+    h("div.section-title", icon("branch"), " Cross-References"),
+    h("p.muted.small", `Other passages that connect to ${verseRef(v)}. Tap one to read it.`),
+    list,
+    h("p.credit", "Cross-references from OpenBible.info (CC BY), ranked by reader votes."));
+}
+
+function crossRefRow(x) {
+  const body = h("div.xref-body");
+  let open = false, loaded = false;
+  const chev = icon("chevronDown");
+  const row = h("div.xref",
+    h("button.xref-head", { onclick: toggle }, h("span", x.label), chev),
+    body);
+  function toggle() {
+    open = !open;
+    row.classList.toggle("open", open);
+    if (open && !loaded) {
+      loaded = true;
+      body.append(h("div.spinner.small"));
+      API.passage(x.r, x.from, x.to).then(vs => {
+        body.textContent = "";
+        vs.forEach(vv => body.append(h(`p.reader-verse${S.isHighlighted(vv.id) ? ".hl" : ""}`, h("sup", String(vv.n)), " ", vv.text.replace(/\n/g, " "))));
+        if (!vs.length) body.append(h("p.muted", "Couldn't find this passage."));
+      }).catch(() => { body.textContent = "Couldn't load this passage."; loaded = false; });
+    }
+  }
+  return row;
+}
+
+export function bookBackground(bookID) {
+  const ctx = DATA.context[bookID];
+  if (!ctx) return h("p.muted", "No background notes for this book yet.");
+  const row = (label, value) => h("div.bg-row", h("div.bg-label", label), h("div", value));
+  return h("div.background",
+    h("p.serif", ctx.summary),
+    row("Written by", ctx.author),
+    row("When", ctx.written),
+    row("Setting", ctx.setting),
+    row("Key people", ctx.people.join(" · ")),
+    row("Key places", ctx.places.join(" · ")),
+    row("Where it fits", ctx.fits),
+    h("p.credit", "Background notes written for this app as a quick orientation. Dates and authorship reflect traditional and commonly held views."));
+}
+
+function guzikView(v) {
+  const r = { b: v.b, c: v.c };
+  return h("div.guzik",
+    h("div.guzik-icon", icon("quote", "big")),
+    h("h3", `David Guzik on ${refTitle(r)}`),
+    h("p.muted", "Opens the Enduring Word Bible Commentary for this chapter, verse by verse."),
+    h("a.btn", { href: guzikURL(r), target: "_blank", rel: "noopener" }, "Open Commentary ", icon("external")),
+    h("p.credit", "The Enduring Word Bible Commentary by David Guzik · enduringword.com"));
+}
+
+export function openBookSheet(r) {
+  openSheet({ title: book(r.b).name, body: bookBackground(r.b) });
+}
+
+// =====================================================================
+// Book & chapter picker
+// =====================================================================
+export function openPicker() {
+  const sheet = openSheet({ title: "Choose a Chapter", full: true });
+  const showBooks = () => {
+    sheet.setTitle("Choose a Chapter");
+    sheet.setLeft(null);
+    const p = S.reading.position;
+    const list = h("div.list",
+      h("button.list-row.accent", { onclick: () => { sheet.close(); Feed.jump({ b: p.b, c: p.c }, p.v); } },
+        icon("bookmark"), h("span", `Continue: ${refTitle({ b: p.b, c: p.c })}`)),
+      h("div.list-header", "Old Testament"),
+      ...BOOKS.slice(0, 39).map(bookRow),
+      h("div.list-header", "New Testament"),
+      ...BOOKS.slice(39).map(bookRow));
+    sheet.setBody(list);
+  };
+  const bookRow = bk => {
+    const read = S.chaptersReadIn(bk);
+    return h("button.list-row", { onclick: () => showChapters(bk) },
+      h("span.grow", bk.name),
+      read === bk.chapters ? h("span.gold", "✓") : read ? h("span.muted.small", `${read}/${bk.chapters}`) : null,
+      icon("chevronRight", "dim"));
+  };
+  const showChapters = bk => {
+    sheet.setTitle(bk.name);
+    sheet.setLeft(h("button.sheet-link", { onclick: showBooks }, icon("chevronLeft"), "Books"));
+    const cur = Feed.currentRef();
+    const grid = h("div.chapter-grid");
+    for (let c = 1; c <= bk.chapters; c++) {
+      const r = { b: bk.id, c };
+      grid.append(h(`button.ch${S.isRead(r) ? ".read" : ""}${cur && cur.b === bk.id && cur.c === c ? ".current" : ""}`,
+        { onclick: () => { sheet.close(); Feed.jump(r); } }, String(c)));
+    }
+    const ctx = DATA.context[bk.id];
+    sheet.setBody(h("div", grid, ctx && h("p.muted.small.pad", ctx.summary)));
+  };
+  showBooks();
+}
+
+// =====================================================================
+// Search
+// =====================================================================
+export function openSearch() {
+  const input = h("input.search-input", { type: "search", placeholder: "Words or a reference, like John 3:16", enterkeyhint: "search", autocomplete: "off" });
+  const goto = h("div");
+  const results = h("div.results");
+  const sheet = openSheet({ title: `Search the ${CFG.translation}`, full: true, body: h("div", h("form.search-form", { onsubmit: e => { e.preventDefault(); run(); } }, input), goto, results) });
+  setTimeout(() => input.focus(), 300);
+
+  input.addEventListener("input", () => {
+    goto.textContent = "";
+    const hit = parseReference(input.value);
+    if (hit) goto.append(h("button.list-row.accent", { onclick: () => { sheet.close(); Feed.jump(hit.r, hit.verse); } },
+      icon("chevronRight"), h("span", `Go to ${refTitle(hit.r)}${hit.verse ? ":" + hit.verse : ""}`)));
+  });
+
+  async function run() {
+    const q = input.value.trim();
+    if (q.length < 2) return;
+    const hit = parseReference(q);
+    if (hit) { sheet.close(); Feed.jump(hit.r, hit.verse); return; }
+    input.blur();
+    results.textContent = "";
+    results.append(h("div.spinner"));
+    try {
+      const verses = await API.search(q);
+      results.textContent = "";
+      if (!verses.length) results.append(h("p.muted.pad", `No verses found for “${q}”.`));
+      verses.forEach(v => results.append(h("button.result", {
+        onclick: () => openVerseSheet(v, { onReadHere: () => Feed.jump({ b: v.b, c: v.c }, v.n) }),
+      }, h("div.result-ref", verseRef(v)), h("div.result-text", v.text))));
+    } catch (e) {
+      results.textContent = "";
+      results.append(h("p.muted.pad", e.message));
+    }
+  }
+}
+
+// =====================================================================
+// Plans tab
+// =====================================================================
+export function renderPlans(root) {
+  root.textContent = "";
+  const active = S.activePlan();
+  root.append(h("h1.page-title", "Plans"));
+  if (active) root.append(todayCard(active));
+  else root.append(h("div.panel",
+    h("h3", "Pick a plan to get started"),
+    h("p.muted", "Each day you'll see exactly which chapters to read. Tap Read and the feed takes you straight there.")));
+  root.append(h("h2.section", "Reading Plans"));
+  S.allPlans().forEach(p => root.append(planRow(p)));
+  root.append(h("button.panel-btn", { onclick: openBuilder }, icon("plus"), " Create Your Own Plan"));
+}
+
+function todayCard(plan) {
+  const today = S.currentDay(plan);
+  const done = S.completedCount(plan);
+  const card = h("div.today",
+    h("div.row",
+      h("div.grow", h("div.today-plan", plan.title), h("div.muted.small", S.statusLine(plan))),
+      h("button.link-accent", { onclick: () => openPlanDetail(plan) }, "All days")),
+    h("div.bar", h("div", { style: { width: `${(done / plan.days.length) * 100}%` } })),
+    h("div.muted.small", `${done} of ${plan.days.length} days complete`));
+  if (!today) {
+    card.append(h("div.finished", "🎉 You finished this plan!"));
+    return card;
+  }
+  const refs = S.dayRefs(today);
+  const started = refs.some(r => S.isPlanChapterDone(plan.id, today.day, r));
+  card.append(
+    h("div.eyebrow.accent", `DAY ${today.day}${today.week ? ` · WEEK ${today.week}` : ""}`),
+    h("div.today-title", S.dayTitle(today)),
+    h("div.checklist", ...refs.map(r => {
+      const ok = S.isPlanChapterDone(plan.id, today.day, r);
+      return h(`div.check${ok ? ".ok" : ""}`, icon(ok ? "seal" : "circle"), h("span", refTitle(r)));
+    })),
+    h("button.btn.wide", { onclick: () => Feed.startPlanDay(plan, today) }, started ? "Continue Today's Reading" : "Read Today's Plan"));
+  if (today.memorize) card.append(memoryCard(plan, today));
+  return card;
+}
+
+function memoryCard(plan, day) {
+  const m = day.memorize;
+  const week = day.week || 0;
+  const text = h("p.serif", h("span.spinner.small"));
+  const memBtn = () => h("button.link-accent.small", { onclick: () => { S.toggleMemorized(plan, week); } },
+    S.isMemorized(plan, week) ? "✓ Memorized" : "Mark memorized");
+  let verseText = "";
+  const [b, c] = m.chapter.split(".");
+  API.passage({ b, c: +c }, m.from, m.to).then(vs => {
+    verseText = vs.map(v => v.text.replace(/\n/g, " ")).join(" ");
+    text.textContent = verseText;
+  }).catch(() => { text.textContent = "Couldn't load the verse. Check your connection."; });
+  return h("div.memory",
+    h("div.row", h("div.grow.eyebrow.gold", "MEMORIZE THIS WEEK"), memBtn()),
+    text,
+    h("div.row",
+      h("div.grow.small.accent", `${m.label} ${CFG.translation}`),
+      h("button.link-accent.small", { onclick: () => verseText && copyToClipboard(`“${verseText}”\n${m.label} ${CFG.translation}`) }, "Copy")));
+}
+
+function planRow(plan) {
+  const active = S.planState.activePlanID === plan.id;
+  const cur = S.currentDay(plan);
+  return h("button.plan-row", { onclick: () => openPlanDetail(plan) },
+    ring(S.completedCount(plan) / plan.days.length, 46, 4),
+    h("div.grow",
+      h("div.plan-title", plan.title, active && h("span.badge-pill", "ACTIVE")),
+      h("div.muted.small", plan.subtitle),
+      S.isStarted(plan) && h("div.muted.tiny", `Day ${cur ? cur.day : plan.days.length} of ${plan.days.length}`)),
+    icon("chevronRight", "dim"));
+}
+
+export function openPlanDetail(plan) {
+  const sheet = openSheet({ title: plan.title, full: true });
+  const render = () => {
+    const active = S.planState.activePlanID === plan.id;
+    const started = S.isStarted(plan);
+    const days = h("div.days");
+    // Render in chunks so long plans open quickly.
+    const addDays = (from) => {
+      const slice = plan.days.slice(from, from + 60);
+      slice.forEach(d => days.append(dayRow(d)));
+      if (from + 60 < plan.days.length) requestAnimationFrame(() => addDays(from + 60));
+    };
+    const dayRow = d => {
+      const done = S.isDayDone(plan, d);
+      const check = h(`button.day-check${done ? ".on" : ""}`, { "aria-label": done ? "Mark not done" : "Mark done",
+        onclick: e => { e.stopPropagation(); S.setDayDone(plan, d, !S.isDayDone(plan, d)); check.classList.toggle("on", S.isDayDone(plan, d)); check.textContent = ""; check.append(icon(S.isDayDone(plan, d) ? "seal" : "circle")); } },
+        icon(done ? "seal" : "circle"));
+      return h("div.day-row", check,
+        h("button.day-main", { onclick: () => { closeAllSheets(); Feed.startPlanDay(plan, d); } },
+          h("div.muted.tiny", `Day ${d.day}${d.week ? ` · Week ${d.week}` : ""}`),
+          h("div", S.dayTitle(d))),
+        icon("book", "dim"));
+    };
+    sheet.setBody(h("div",
+      h("div.panel",
+        h("p", plan.subtitle),
+        h("p.muted.small", plan.credit),
+        started && h("p.accent.small", S.statusLine(plan)),
+        !active && h("button.btn.wide", { onclick: () => { S.startPlan(plan); render(); } }, started ? "Make This My Active Plan" : "Start This Plan Today"),
+        h("button.btn.wide.ghost", { onclick: () => openSetDay(plan, render) }, "I'm already partway through…"),
+        started && h("button.link-danger", { onclick: () => confirmBox(
+          S.isCustom(plan) ? "Delete this plan?" : "Reset your progress for this plan?",
+          S.isCustom(plan) ? "Delete Plan" : "Reset Progress",
+          () => { if (S.isCustom(plan)) { S.deleteCustomPlan(plan); sheet.close(); } else { S.stopPlan(plan); render(); } }) },
+          S.isCustom(plan) ? "Delete plan" : "Reset plan progress")),
+      h("div.list-header", "Days"),
+      days));
+    addDays(0);
+  };
+  render();
+}
+
+function openSetDay(plan, after) {
+  let n = S.currentDay(plan)?.day || 1;
+  const num = h("div.big-num", `Day ${n}`);
+  const title = h("div.muted", "");
+  const slider = h("input.slider", { type: "range", min: 1, max: plan.days.length, value: n });
+  const update = () => {
+    num.textContent = `Day ${n}`;
+    const d = plan.days.find(x => x.day === n);
+    title.textContent = d ? S.dayTitle(d) : "";
+    slider.value = n;
+  };
+  slider.addEventListener("input", () => { n = +slider.value; update(); });
+  const step = d => h("button.step", { onclick: () => { n = Math.min(plan.days.length, Math.max(1, n + d)); update(); } }, d > 0 ? "+" : "−");
+  const sheet = openSheet({
+    title: "Where are you?",
+    body: h("div.setday",
+      h("div.row.center", step(-1), num, step(1)),
+      title, slider,
+      h("p.muted.small", "Pick the day you're reading today. Earlier days get checked off, and the schedule lines up so today is that day."),
+      h("button.btn.wide", { onclick: () => { S.setCurrentDay(plan, n); sheet.close(); after(); } }, "Set")),
+  });
+  update();
+}
+
+function openBuilder() {
+  const selected = new Set();
+  let perDay = 1;
+  const title = h("input.text-input", { placeholder: "Plan name", maxlength: 40 });
+  const summary = h("div.accent.small");
+  const perLabel = h("span");
+  const createBtn = h("button.btn.wide", { onclick: create, disabled: true }, "Create Plan");
+  const bookList = h("div.list");
+  const presets = [
+    ["Whole Bible", BOOKS.map(b => b.id)], ["Old Testament", BOOKS.slice(0, 39).map(b => b.id)],
+    ["New Testament", BOOKS.slice(39).map(b => b.id)], ["Gospels", ["MAT", "MRK", "LUK", "JHN"]],
+    ["Psalms", ["PSA"]], ["Proverbs", ["PRO"]],
+    ["Paul's Letters", ["ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM"]],
+  ];
+  const update = () => {
+    const chapters = BOOKS.filter(b => selected.has(b.id)).reduce((s, b) => s + b.chapters, 0);
+    perLabel.textContent = `${perDay} chapter${perDay === 1 ? "" : "s"} a day`;
+    summary.textContent = chapters ? `${chapters} chapters · ${Math.ceil(chapters / perDay)} days` : "Choose some books below.";
+    createBtn.disabled = !selected.size;
+    bookList.textContent = "";
+    BOOKS.forEach(b => bookList.append(h(`button.list-row${selected.has(b.id) ? ".picked" : ""}`,
+      { onclick: () => { selected.has(b.id) ? selected.delete(b.id) : selected.add(b.id); update(); } },
+      h("span.grow", b.name), h("span.muted.small", String(b.chapters)), icon(selected.has(b.id) ? "seal" : "circle"))));
+  };
+  const sheet = openSheet({
+    title: "New Plan", full: true,
+    body: h("div.builder",
+      title,
+      h("div.row.pace", perLabel, h("div.grow"),
+        h("button.step", { onclick: () => { perDay = Math.max(1, perDay - 1); update(); } }, "−"),
+        h("button.step", { onclick: () => { perDay = Math.min(10, perDay + 1); update(); } }, "+")),
+      summary,
+      h("div.list-header", "Quick picks"),
+      h("div.chips", ...presets.map(([name, ids]) => h("button.chip", { onclick: () => {
+        selected.clear(); ids.forEach(i => selected.add(i)); if (!title.value) title.value = name; update(); } }, name))),
+      createBtn,
+      h("div.list-header", "Books (read in Bible order)"),
+      bookList),
+  });
+  function create() {
+    if (!selected.size) return;
+    const plan = S.makeCustomPlan(title.value, [...selected], perDay);
+    S.addCustomPlan(plan);
+    sheet.close();
+    toast(`Created ${plan.title}`);
+  }
+  update();
+}
+
+// =====================================================================
+// Highlights tab
+// =====================================================================
+let hlSort = localStorage.getItem("selah.hlSort") || "newest";
+export function renderHighlights(root) {
+  root.textContent = "";
+  const list = [...S.reading.highlights].sort(hlSort === "bible"
+    ? (a, b) => S.canonicalOrder(a) - S.canonicalOrder(b)
+    : (a, b) => b.createdAt - a.createdAt);
+  const all = list.map(S.highlightCopy).join("\n\n");
+  root.append(h("div.page-head",
+    h("h1.page-title", "Highlights"),
+    list.length && h("div.row",
+      h("button.round-btn.small", { onclick: () => { hlSort = hlSort === "bible" ? "newest" : "bible"; localStorage.setItem("selah.hlSort", hlSort); renderHighlights(root); }, "aria-label": "Sort" }, icon("sort")),
+      h("button.round-btn.small", { onclick: () => copyToClipboard(all, `Copied ${list.length} verses`), "aria-label": "Copy all" }, icon("copy")),
+      navigator.share && h("button.round-btn.small", { onclick: () => navigator.share({ text: all }).catch(() => {}), "aria-label": "Share" }, icon("share")))));
+  if (!list.length) {
+    root.append(h("div.empty", h("div.empty-icon", "🖍️"), h("h3", "No Highlights Yet"),
+      h("p.muted", "Double-tap any verse while you read to highlight it. Your highlights collect here, ready to copy.")));
+    return;
+  }
+  root.append(h("p.muted.small.center", `${hlSort === "bible" ? "Bible order" : "Newest first"} · Tap a highlight to copy it`));
+  list.forEach(hl => root.append(h("div.hl-row",
+    h("button.hl-main", { onclick: () => copyToClipboard(S.highlightCopy(hl), `Copied ${hl.reference}`) },
+      h("p.serif", hl.text), h("div.accent.small", hl.reference)),
+    h("button.hl-del", { onclick: () => confirmBox(`Remove the highlight on ${hl.reference}?`, "Remove", () => { S.removeHighlight(hl.id); Feed.refreshHighlights(); renderHighlights(root); }), "aria-label": "Remove" }, icon("trash")))));
+}
+
+// =====================================================================
+// Progress tab
+// =====================================================================
+export function renderProgress(root) {
+  root.textContent = "";
+  const streak = S.currentStreak();
+  const today = S.versesToday();
+  const goal = CFG.dailyVerseGoal;
+  const pct = (S.chaptersReadCount() / TOTAL_CHAPTERS) * 100;
+  const earned = S.BADGES.milestones.filter(S.isEarned).length;
+  root.append(
+    h("h1.page-title", "Progress"),
+    h("div.streak-card",
+      h("div.streak-flame", { class: S.metGoalToday() ? "lit" : "" }, "🔥"),
+      h("div.streak-num", `${streak}-day streak`),
+      h("div.bar.wide", h("div", { style: { width: `${Math.min(1, today / goal) * 100}%` } })),
+      h("div.muted.small", S.metGoalToday() ? `Today's done! ${today} verses read.` : `Read ${goal - today} more verse${goal - today === 1 ? "" : "s"} today to keep it going.`),
+      h("div.muted.tiny", `Best streak: ${S.bestStreak()} day${S.bestStreak() === 1 ? "" : "s"}`)),
+    h("div.stats-row",
+      statBox(S.chaptersReadCount(), "Chapters"),
+      statBox(pct > 0 && pct < 1 ? "<1%" : `${Math.floor(pct)}%`, "of the Bible"),
+      statBox(S.booksCompleted(), "Books"),
+      statBox(S.reading.highlights.length, "Highlights")),
+    h("div.row.section", h("h2.grow", "Milestones"), h("span.muted.small", `${earned} of ${S.BADGES.milestones.length} earned`)),
+    h("div.badge-grid", ...S.BADGES.milestones.map(badgeTile)),
+    h("div.row.section", h("h2.grow", "Books"), h("span.muted.small", `${S.booksCompleted()} of 66 finished`)),
+    h("div.book-grid", ...BOOKS.map(bookTile)),
+    h("button.panel-btn", { onclick: openAbout }, icon("info"), " About & Credits"));
+}
+const statBox = (v, l) => h("div.stat-box", h("b", String(v)), h("span", l));
+
+function badgeTile(b) {
+  const earned = S.isEarned(b);
+  const r = ring(earned ? 1 : S.badgeProgress(b), 64, 5);
+  r.append(h("span.ring-icon", b.icon));
+  return h(`div.badge${earned ? ".earned" : ""}`, r, h("div.badge-title", b.title), h("div.badge-detail", b.detail));
+}
+function bookTile(bk) {
+  const read = S.chaptersReadIn(bk);
+  const done = read === bk.chapters;
+  const r = ring(read / bk.chapters, 50, 4, done ? "var(--gold)" : "var(--accent)");
+  r.append(h("span.ring-icon.small", done ? "✓" : bk.abbr));
+  return h("div.book-tile", r, h("div.muted.tiny", done ? bk.abbr : `${read}/${bk.chapters}`));
+}
+
+function openAbout() {
+  const sec = (title, ...kids) => h("div.about-sec", h("h3", title), ...kids);
+  openSheet({
+    title: "About & Credits", full: true,
+    body: h("div.about",
+      sec("Scripture",
+        h("p.small", "Scripture quotations marked CSB have been taken from the Christian Standard Bible®, Copyright © 2017 by Holman Bible Publishers. Used by permission. Christian Standard Bible® and CSB® are federally registered trademarks of Holman Bible Publishers."),
+        API.lastCopyright && h("p.small.muted", API.lastCopyright),
+        h("a.link-accent", { href: "https://api.bible", target: "_blank", rel: "noopener" }, "Scripture text provided by API.Bible")),
+      sec("Commentary",
+        h("p.small", "The Enduring Word Bible Commentary by David Guzik. Commentary opens on enduringword.com; it isn't copied into this app."),
+        h("a.link-accent", { href: "https://enduringword.com", target: "_blank", rel: "noopener" }, "enduringword.com")),
+      sec("Cross-References",
+        h("p.small", "Cross-reference data from OpenBible.info, licensed under Creative Commons Attribution (CC BY)."),
+        h("a.link-accent", { href: "https://www.openbible.info/labs/cross-references/", target: "_blank", rel: "noopener" }, "openbible.info")),
+      sec("Reading Plans",
+        h("p.small", "The Bible Recap reading plan © The Bible Recap (thebiblerecap.com). NT260 Foundations New Testament reading plan. Included for personal use.")),
+      sec("Book Background", h("p.small", "Book background notes were written for this app as a short orientation to each book.")),
+      sec("Your Data",
+        h("p.small.muted", "Your streak, highlights and plan progress are saved on this phone only."),
+        h("button.btn.wide.ghost", { onclick: async () => { await API.clearCache(); toast("Downloaded chapters cleared"); } }, "Clear Downloaded Chapters"),
+        h("button.link-danger", { onclick: () => confirmBox("Reset your streak, chapters read, badges and highlights?", "Reset Everything", () => { S.resetAll(); toast("Progress reset"); }) }, "Reset all progress"))),
+  });
+}
