@@ -17,6 +17,7 @@ const blankReading = () => ({
   chaptersRead: [],        // ["JHN.3"]
   dayVerseCounts: {},      // { "2026-12-09": 12 }
   earnedBadges: {},        // { "streak-3": timestamp }
+  dayTime: {},             // seconds spent reading, per day: { "2026-12-09": 840 }
 });
 export const reading = load(READ_KEY, blankReading());
 let readSet = new Set(reading.chaptersRead);
@@ -50,6 +51,27 @@ export function markChapterRead(r) {
   readSet.add(refId(r));
   checkBadges();
   saveReading();
+}
+
+// ---------- Time in the Word ----------
+/** Adds reading time (seconds) for today. Saved quietly, no re-render. */
+export function addReadingTime(seconds) {
+  const k = dayKey();
+  reading.dayTime[k] = (reading.dayTime[k] || 0) + seconds;
+  localStorage.setItem(READ_KEY, JSON.stringify(reading));
+}
+export const totalSeconds = () => Object.values(reading.dayTime).reduce((a, b) => a + b, 0);
+export const secondsToday = () => reading.dayTime[dayKey()] || 0;
+/** Distinct days you opened the Word and read at least one verse (or spent time reading). */
+export function daysInWord() {
+  const days = new Set(Object.keys(reading.dayVerseCounts).filter(k => reading.dayVerseCounts[k] > 0));
+  Object.keys(reading.dayTime).forEach(k => { if (reading.dayTime[k] >= 30) days.add(k); });
+  return days.size;
+}
+export function formatDuration(sec) {
+  const m = Math.floor(sec / 60), hrs = Math.floor(m / 60), mins = m % 60;
+  if (hrs) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
 }
 
 export const isRead = r => readSet.has(refId(r));

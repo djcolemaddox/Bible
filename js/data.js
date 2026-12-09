@@ -125,21 +125,21 @@ export function parseCrossRef(raw) {
   return { raw, r, from, to: end, label: `${refName(book(b))} ${c}:${from}${end > from ? "–" + end : ""}` };
 }
 
-/** Background color mood for each section of the Bible. */
+/** Background color for each section of the Bible: all deep navy, with a slight shift in tone per section. */
 export function themeColors(bookID) {
   const i = book(bookID).index;
-  if (i <= 4) return ["#291a4d", "#0d081f"];
-  if (i <= 16) return ["#0f3845", "#05121a"];
-  if (i <= 21) return ["#4d2e0f", "#1a0d05"];
-  if (i <= 26) return ["#52141a", "#1a050a"];
-  if (i <= 38) return ["#471433", "#170512"];
-  if (i <= 42) return ["#142457", "#050a1f"];
-  if (i === 43) return ["#144029", "#05140d"];
-  if (i <= 56) return ["#1a2947", "#080d1a"];
-  if (i <= 64) return ["#381f47", "#120a1a"];
-  return ["#4d0f29", "#14050f"];
+  if (i <= 4) return ["#142a57", "#060f22"];     // Law
+  if (i <= 16) return ["#0f2f52", "#05101f"];    // History
+  if (i <= 21) return ["#1b2c55", "#08112a"];    // Wisdom
+  if (i <= 26) return ["#1d2550", "#070d24"];    // Major prophets
+  if (i <= 38) return ["#1a2a4f", "#081024"];    // Minor prophets
+  if (i <= 42) return ["#16336a", "#061229"];    // Gospels
+  if (i === 43) return ["#123460", "#061428"];   // Acts
+  if (i <= 56) return ["#142c5c", "#060f24"];    // Paul
+  if (i <= 64) return ["#1a2858", "#070e26"];    // General letters
+  return ["#1f2a5e", "#080c28"];                 // Revelation
 }
-export const bg = id => { const [a, b] = themeColors(id); return `radial-gradient(circle at 0% 0%, rgba(255,255,255,.07), transparent 55%), linear-gradient(135deg, ${a}, ${b})`; };
+export const bg = id => { const [a, b] = themeColors(id); return `radial-gradient(circle at 10% 0%, rgba(242,181,68,.10), transparent 45%), radial-gradient(circle at 100% 100%, rgba(90,140,255,.10), transparent 50%), linear-gradient(160deg, ${a}, ${b})`; };
 
 export const dayKey = (d = new Date()) => {
   const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), dd = String(d.getDate()).padStart(2, "0");

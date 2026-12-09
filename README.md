@@ -12,7 +12,7 @@ Swipe through the CSB one verse at a time. It installs to your iPhone's Home Scr
 Open the link in **Safari** → Share button → **Add to Home Screen** → Add. Open it from the new Selah icon.
 
 ## Updating later
-Upload the changed files to the repo again. The app picks up the new version the next time you open it with a connection (you may need to close and reopen it once).
+Upload the files to the repo again (dragging everything in again is fine; it replaces the old copies). The app picks up the new version the next time you open it with a connection (you may need to close and reopen it once).
 
 ## Notes
 - Your API.Bible key is in `config.js`. Because GitHub Pages sites are public, anyone who finds the link could see it.

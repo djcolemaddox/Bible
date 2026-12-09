@@ -5,8 +5,8 @@ import * as Feed from "./feed.js";
 import * as V from "./views.js";
 import { h, icon, toast } from "./ui.js";
 
-const TABS = { read: "book", plans: "calendar", highlights: "highlighter", progress: "flame" };
-let currentTab = "read";
+const TABS = { home: "home", read: "book", plans: "calendar", highlights: "highlighter", progress: "flame" };
+let currentTab = "home";
 
 function showTab(name) {
   currentTab = name;
@@ -16,6 +16,7 @@ function showTab(name) {
 }
 
 function renderTab() {
+  if (currentTab === "home") V.renderHome(document.getElementById("view-home"));
   if (currentTab === "plans") V.renderPlans(document.getElementById("view-plans"));
   if (currentTab === "highlights") V.renderHighlights(document.getElementById("view-highlights"));
   if (currentTab === "progress") V.renderProgress(document.getElementById("view-progress"));
@@ -50,11 +51,28 @@ async function boot() {
     Feed.renderTopbar();
   });
   Feed.renderTopbar();
+  renderTab();
+  startTimeTracking();
   await Feed.start();
+  if (currentTab === "home") renderTab();
 
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
+}
+
+// Time in the Word: counts while you're reading (feed or a verse sheet open),
+// the app is on screen, and you've touched it in the last 2 minutes.
+function startTimeTracking() {
+  let lastActive = Date.now();
+  const mark = () => { lastActive = Date.now(); };
+  ["pointerdown", "touchstart", "keydown", "wheel"].forEach(t => document.addEventListener(t, mark, { passive: true, capture: true }));
+  document.getElementById("feed").addEventListener("scroll", mark, { passive: true });
+  const TICK = 10;
+  setInterval(() => {
+    const reading = currentTab === "read" || document.getElementById("sheets").children.length > 0;
+    if (document.visibilityState === "visible" && reading && Date.now() - lastActive < 120000) S.addReadingTime(TICK);
+  }, TICK * 1000);
 }
 
 boot();

@@ -485,3 +485,152 @@ function openAbout() {
         h("button.link-danger", { onclick: () => confirmBox("Reset your streak, chapters read, badges and highlights?", "Reset Everything", () => { S.resetAll(); toast("Progress reset"); }) }, "Reset all progress"))),
   });
 }
+
+// =====================================================================
+// Home tab
+// =====================================================================
+const VOTD = [
+  "JHN.3.16", "ROM.8.28", "PHP.4.13", "JER.29.11", "PSA.23.1-3", "PRO.3.5-6", "ISA.40.31", "MAT.11.28-29", "ROM.12.2", "JOS.1.9",
+  "PSA.46.10", "2CO.5.17", "GAL.2.20", "EPH.2.8-9", "HEB.11.1", "PHP.4.6-7", "MAT.6.33", "1PE.5.7", "PSA.119.105", "ISA.41.10",
+  "ROM.5.8", "1JN.1.9", "MIC.6.8", "LAM.3.22-23", "PSA.37.4", "MAT.5.16", "JHN.14.6", "ROM.10.9", "2TI.1.7", "PSA.27.1",
+  "PRO.16.3", "COL.3.23", "HEB.12.1-2", "JAS.1.5", "PSA.34.8", "ISA.26.3", "JHN.15.5", "1CO.13.4-7", "GAL.5.22-23", "PSA.139.14",
+  "ROM.15.13", "PHP.1.6", "MAT.28.19-20", "EPH.3.20-21", "PSA.16.11", "ZEP.3.17", "JHN.16.33", "2CO.12.9", "PSA.51.10", "DEU.31.6",
+  "NUM.6.24-26", "PSA.121.1-2", "ISA.53.5", "JHN.1.1", "JHN.8.12", "JHN.11.25", "ROM.6.23", "ROM.8.1", "ROM.8.38-39", "1TH.5.16-18",
+  "HEB.4.12", "HEB.13.8", "JAS.1.22", "1JN.4.19", "REV.21.4", "PSA.103.12", "PSA.145.18", "PRO.4.23", "ECC.3.1", "ISA.55.8-9",
+  "MAT.6.34", "MAT.7.7", "LUK.1.37", "JHN.13.34", "ACT.1.8", "ROM.12.12", "1CO.10.13", "2CO.4.16-17", "EPH.4.32", "EPH.6.10",
+  "PHP.4.8", "COL.3.2", "1TI.4.12", "TIT.3.5", "1PE.2.9", "2PE.3.9", "PSA.19.14", "PSA.90.12", "HAB.3.19", "PSA.62.1-2",
+  "ISA.43.2", "JHN.10.10", "ROM.12.10", "GAL.6.9", "PSA.73.26", "PRO.18.10", "MAT.5.8", "JHN.14.27", "1JN.3.1", "PSA.118.24",
+];
+function todaysVerseRef() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), 0, 0);
+  const doy = Math.floor((now - start) / 86400000);
+  return parseCrossRef(VOTD[(doy + now.getFullYear()) % VOTD.length]);
+}
+
+function greeting() {
+  const hr = new Date().getHours();
+  return hr < 5 ? "Good evening" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+}
+
+export function renderHome(root) {
+  const keepScroll = root.scrollTop;
+  root.textContent = "";
+  const dateText = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+
+  // Header
+  root.append(h("div.home-head",
+    h("div.grow", h("div.muted.small", dateText), h("h1.home-title", greeting())),
+    h("div.pill-btn.streak.home-streak", h("span", { class: S.metGoalToday() ? "lit" : "" }, "🔥"), h("span", String(S.currentStreak())))));
+
+  // Verse of the day
+  root.append(votdWidget());
+
+  // Time & days in the Word
+  root.append(h("div.widget-row",
+    h("div.widget.stat-widget",
+      h("div.widget-label", icon("sun"), " Days in the Word"),
+      h("div.widget-big", String(S.daysInWord())),
+      h("div.muted.tiny", S.currentStreak() ? `${S.currentStreak()}-day streak going` : "Read today to start a streak")),
+    h("div.widget.stat-widget",
+      h("div.widget-label", icon("clock"), " Time in the Word"),
+      h("div.widget-big", S.formatDuration(S.totalSeconds())),
+      h("div.muted.tiny", `${S.formatDuration(S.secondsToday())} today`))));
+
+  // Continue reading
+  const p = S.reading.position;
+  const posLabel = p.v > 0 ? `${refTitle({ b: p.b, c: p.c })}:${p.v}` : refTitle({ b: p.b, c: p.c });
+  root.append(h("button.widget.continue", { onclick: () => Feed.jump({ b: p.b, c: p.c }, p.v) },
+    h("div.grow",
+      h("div.widget-label", icon("book"), " Read Through"),
+      h("div.widget-mid", `Pick up at ${posLabel}`),
+      h("div.muted.tiny", `${S.chaptersReadIn(book(p.b))} of ${book(p.b).chapters} chapters of ${book(p.b).name} read`)),
+    h("span.go", icon("arrowRight"))));
+
+  // Plans
+  const started = S.allPlans().filter(S.isStarted)
+    .sort((a, b) => (b.id === S.planState.activePlanID) - (a.id === S.planState.activePlanID));
+  root.append(h("div.row.home-section", h("h2.grow", "Your Plans"),
+    h("button.link-accent.small", { onclick: () => document.querySelector('#tabbar [data-tab="plans"]').click() }, "See all")));
+  if (!started.length) {
+    root.append(h("button.widget.continue", { onclick: () => document.querySelector('#tabbar [data-tab="plans"]').click() },
+      h("div.grow", h("div.widget-mid", "Start a reading plan"),
+        h("div.muted.tiny", "The Bible Recap, NT260, or build your own")),
+      h("span.go", icon("arrowRight"))));
+  }
+  started.forEach(plan => root.append(planWidget(plan)));
+
+  // Progress
+  const pct = (S.chaptersReadCount() / TOTAL_CHAPTERS) * 100;
+  const goal = CFG.dailyVerseGoal, today = S.versesToday();
+  const lastBadge = S.ALL_BADGES.filter(S.isEarned).sort((a, b) => S.reading.earnedBadges[b.id] - S.reading.earnedBadges[a.id])[0];
+  root.append(h("div.row.home-section", h("h2.grow", "Progress"),
+    h("button.link-accent.small", { onclick: () => document.querySelector('#tabbar [data-tab="progress"]').click() }, "Details")));
+  root.append(h("div.widget.progress-widget",
+    h("div.row",
+      ring(S.chaptersReadCount() / TOTAL_CHAPTERS, 64, 6),
+      h("div.grow",
+        h("div.widget-mid", `${pct > 0 && pct < 1 ? "<1" : Math.floor(pct)}% of the Bible`),
+        h("div.muted.tiny", `${S.chaptersReadCount()} of ${TOTAL_CHAPTERS} chapters · ${S.booksCompleted()} books finished`))),
+    h("div.goal",
+      h("div.row", h("div.grow.small", S.metGoalToday() ? "Today's goal met ✓" : `Today: ${today} of ${goal} verses`),
+        h("span.muted.tiny", `Best streak ${S.bestStreak()}`)),
+      h("div.bar", h("div", { style: { width: `${Math.min(1, today / goal) * 100}%` } }))),
+    lastBadge && h("div.latest-badge", h("span.badge-emoji", lastBadge.icon),
+      h("div", h("div.muted.tiny", "Latest badge"), h("div.small", h("b", lastBadge.title))))));
+
+  // Most recent highlight
+  const recent = [...S.reading.highlights].sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (recent) {
+    root.append(h("div.row.home-section", h("h2.grow", "Recent Highlight")));
+    root.append(h("button.widget.highlight-widget", { onclick: () => copyToClipboard(S.highlightCopy(recent), `Copied ${recent.reference}`) },
+      h("p.serif", h("mark", recent.text.replace(/\n/g, " "))),
+      h("div.row", h("div.grow.accent.small", recent.reference), h("span.muted.tiny", "Tap to copy"))));
+  }
+  root.append(h("div.gap"));
+  root.scrollTop = keepScroll;
+}
+
+let votdCache = null;
+function votdWidget() {
+  const x = todaysVerseRef();
+  const textEl = h("p.votd-text", h("span.spinner.small"));
+  const verses = [];
+  const show = vs => {
+    verses.splice(0, verses.length, ...vs);
+    textEl.textContent = vs.map(v => v.text.replace(/\n/g, " ")).join(" ");
+    hl.classList.toggle("on", vs.length && vs.every(v => S.isHighlighted(v.id)));
+  };
+  const hl = h("button.mini-btn", { onclick: () => {
+    if (!verses.length) return;
+    const allOn = verses.every(v => S.isHighlighted(v.id));
+    verses.forEach(v => { if (S.isHighlighted(v.id) === allOn) S.toggleHighlight(v); });
+    Feed.refreshHighlights();
+    toast(allOn ? "Highlight removed" : `Highlighted ${x.label}`);
+  } }, icon("highlighter"), " Highlight");
+  if (votdCache && votdCache.raw === x.raw) setTimeout(() => show(votdCache.vs));
+  else API.passage(x.r, x.from, x.to).then(vs => { votdCache = { raw: x.raw, vs }; show(vs); })
+    .catch(() => { textEl.textContent = "Connect to the internet to load today's verse."; });
+  return h("div.widget.votd", { style: { background: bg(x.r.b) } },
+    h("div.widget-label.gold", "VERSE OF THE DAY"),
+    textEl,
+    h("div.votd-ref", `${x.label} `, h("span.pill", CFG.translation)),
+    h("div.row.votd-actions",
+      h("button.mini-btn", { onclick: () => verses.length && copyToClipboard(`“${verses.map(v => v.text.replace(/\n/g, " ")).join(" ")}”\n${x.label} ${CFG.translation}`, `Copied ${x.label}`) }, icon("copy"), " Copy"),
+      hl,
+      h("button.mini-btn", { onclick: () => Feed.jump(x.r, x.from) }, icon("book"), " Read")));
+}
+
+function planWidget(plan) {
+  const today = S.currentDay(plan);
+  const done = S.completedCount(plan);
+  const active = plan.id === S.planState.activePlanID;
+  const body = h("div.grow",
+    h("div.widget-label", plan.title, active && h("span.badge-pill", "ACTIVE")),
+    today ? h("div.widget-mid", `Day ${today.day}: ${S.dayTitle(today)}`) : h("div.widget-mid", "Plan complete 🎉"),
+    h("div.muted.tiny", `${S.statusLine(plan)} · ${done}/${plan.days.length} days`));
+  return h("div.widget.plan-widget",
+    h("div.row", ring(done / plan.days.length, 52, 5), body),
+    today && h("button.btn.wide.slim", { onclick: () => Feed.startPlanDay(plan, today) },
+      S.dayRefs(today).some(r => S.isPlanChapterDone(plan.id, today.day, r)) ? "Continue" : "Read Today's Plan"));
+}

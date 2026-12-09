@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Selah</title>
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#08142b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,9 +15,24 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <script>
+    // Home Screen app: fill the whole screen, including behind the status bar and home indicator.
+    (function () {
+      var standalone = window.navigator.standalone || window.matchMedia("(display-mode: standalone)").matches;
+      function size() {
+        if (!standalone) return;
+        var h = Math.max(window.innerHeight, document.documentElement.clientHeight,
+          Math.max(screen.height, screen.width) === screen.height ? screen.height : screen.width);
+        document.documentElement.style.setProperty("--app-h", h + "px");
+      }
+      size();
+      window.addEventListener("resize", size);
+    })();
+  </script>
   <div id="app">
     <main id="views">
-      <section id="view-read" class="view active">
+      <section id="view-home" class="view page active"></section>
+      <section id="view-read" class="view">
         <div id="feed" class="feed"></div>
         <div id="feed-status" class="feed-status"></div>
         <header id="topbar" class="topbar"></header>
@@ -27,7 +42,8 @@
       <section id="view-progress" class="view page"></section>
     </main>
     <nav id="tabbar" class="tabbar">
-      <button data-tab="read" class="active"><span class="ti">📖</span><span>Read</span></button>
+      <button data-tab="home" class="active"><span class="ti"></span><span>Home</span></button>
+      <button data-tab="read"><span class="ti"></span><span>Read</span></button>
       <button data-tab="plans"><span class="ti">🗓️</span><span>Plans</span></button>
       <button data-tab="highlights"><span class="ti">🖍️</span><span>Highlights</span></button>
       <button data-tab="progress"><span class="ti">🔥</span><span>Progress</span></button>
