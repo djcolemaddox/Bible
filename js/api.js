@@ -140,12 +140,47 @@ async function fetchChapter(r, id) {
   return { ref: r, verses, copyright: stripTags(data.copyright || ""), fumsToken, fetchedAt: Date.now() };
 }
 
-async function discoverBibleID() {
+async function discoverBibleID(abbr = CFG.translation) {
   const json = await request("/bibles", { language: "eng" });
-  const target = CFG.translation.toUpperCase();
+  const target = abbr.toUpperCase();
   const match = (json.data || []).find(b =>
     (b.abbreviation || "").toUpperCase() === target || (b.abbreviationLocal || "").toUpperCase() === target);
   return match?.id || null;
+}
+
+// ---------- KJV (only used to find a verse inside Guzik's commentary) ----------
+const KJV_KEY = "selah.bibleID.KJV";
+const KJV_DEFAULT = "de4e12af7f28f599-02";
+const kjvMem = new Map();
+let kjvDiscovery = false;
+
+/** KJV text of a verse, if already loaded (no network). */
+export const kjvVerseNow = v => kjvMem.get(refId(v))?.verses.find(x => x.n === v.n)?.text || null;
+
+export async function kjvVerse(v) {
+  const id = refId(v);
+  if (!kjvMem.has(id)) {
+    const key = `https://selah.cache/kjv/${id}`;
+    let c = null;
+    try { const hit = await (await caches.open(CACHE_NAME)).match(key); if (hit) c = await hit.json(); } catch { /* ignore */ }
+    if (!fresh(c)) {
+      const bid = localStorage.getItem(KJV_KEY) || KJV_DEFAULT;
+      try {
+        c = await fetchChapter({ b: v.b, c: v.c }, bid);
+      } catch (e) {
+        if (!(e instanceof ApiError) || !e.isAccess || kjvDiscovery) throw e;
+        kjvDiscovery = true;
+        const found = await discoverBibleID("KJV").catch(() => null);
+        if (!found) throw e;
+        localStorage.setItem(KJV_KEY, found);
+        c = await fetchChapter({ b: v.b, c: v.c }, found);
+      }
+      trackView(c.fumsToken);
+      try { await (await caches.open(CACHE_NAME)).put(key, new Response(JSON.stringify(c))); } catch { /* ignore */ }
+    }
+    kjvMem.set(id, c);
+  }
+  return kjvVerseNow(v);
 }
 
 /** Full-text search in the CSB. */

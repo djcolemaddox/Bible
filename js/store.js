@@ -18,6 +18,7 @@ const blankReading = () => ({
   dayVerseCounts: {},      // { "2026-12-09": 12 }
   earnedBadges: {},        // { "streak-3": timestamp }
   dayTime: {},             // seconds spent reading, per day: { "2026-12-09": 840 }
+  notes: {},               // journal notes per verse: { "ACT.14.7": { id, b, c, n, verseText, note, updatedAt } }
 });
 export const reading = load(READ_KEY, blankReading());
 let readSet = new Set(reading.chaptersRead);
@@ -123,6 +124,29 @@ export function removeHighlight(id) {
   reading.highlights = reading.highlights.filter(h => h.id !== id);
   saveReading();
 }
+// ---------- Journal notes ----------
+export const getNote = id => reading.notes[id] || null;
+export function saveNote(v, text) {
+  const note = text.trim();
+  if (!note) { delete reading.notes[v.id]; }
+  else reading.notes[v.id] = { id: v.id, b: v.b, c: v.c, n: v.n, verseText: v.text, note, updatedAt: Date.now() };
+  saveReading();
+}
+export function deleteNote(id) { delete reading.notes[id]; saveReading(); }
+/** Notes for one chapter, in verse order. */
+export const notesForChapter = r => Object.values(reading.notes)
+  .filter(x => x.b === r.b && x.c === r.c).sort((a, b) => a.n - b.n);
+/** Chapters that have notes, most recently written first. */
+export function chaptersWithNotes() {
+  const latest = {};
+  for (const x of Object.values(reading.notes)) {
+    const k = `${x.b}.${x.c}`;
+    latest[k] = Math.max(latest[k] || 0, x.updatedAt);
+  }
+  return Object.entries(latest).sort((a, b) => b[1] - a[1]).map(([k]) => parseRefId(k)).filter(Boolean);
+}
+export const noteCount = () => Object.keys(reading.notes).length;
+
 export const highlightCopy = h => `“${h.text}”\n${h.reference} ${CFG.translation}`;
 export const canonicalOrder = h => book(h.b).index * 1e6 + h.c * 1e3 + h.n;
 

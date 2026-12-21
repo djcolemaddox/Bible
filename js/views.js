@@ -1,5 +1,6 @@
 // Sheets and tabs: verse context, book picker, search, plans, highlights, progress.
-import { CFG, BOOKS, DATA, TOTAL_CHAPTERS, book, refId, refTitle, verseRef, guzikURL, parseReference, loadCrossRefs, parseCrossRef, bg } from "./data.js";
+import { CFG, BOOKS, DATA, TOTAL_CHAPTERS, book, refId, refTitle, verseRef, guzikURL, guzikVerseURL, parseReference, loadCrossRefs, parseCrossRef, bg } from "./data.js";
+import { copyJournal } from "./journal.js";
 import * as API from "./api.js";
 import * as S from "./store.js";
 import * as Feed from "./feed.js";
@@ -43,6 +44,8 @@ function chapterReader(v) {
         t = setTimeout(() => (t = null), 280);
       });
       wrap.append(row);
+      const note = S.getNote(x.id);
+      if (note) wrap.append(h("button.reader-note", { onclick: () => openNoteEditor(x) }, icon("pencil"), h("span", note.note)));
     }
     wrap.append(h("p.hint", "Double-tap a verse to highlight it."));
     requestAnimationFrame(() => wrap.querySelector(".current")?.scrollIntoView({ block: "center" }));
@@ -106,11 +109,14 @@ export function bookBackground(bookID) {
 
 function guzikView(v) {
   const r = { b: v.b, c: v.c };
+  const toVerse = h("a.btn", { href: guzikVerseURL(v, null), target: "_blank", rel: "noopener" }, `Jump to ${v.c}:${v.n} in Guzik `, icon("external"));
+  API.kjvVerse(v).then(t => { if (t) toVerse.href = guzikVerseURL(v, t); }).catch(() => {});
   return h("div.guzik",
     h("div.guzik-icon", icon("quote", "big")),
     h("h3", `David Guzik on ${refTitle(r)}`),
-    h("p.muted", "Opens the Enduring Word Bible Commentary for this chapter, verse by verse."),
-    h("a.btn", { href: guzikURL(r), target: "_blank", rel: "noopener" }, "Open Commentary ", icon("external")),
+    h("p.muted", "Opens the Enduring Word Bible Commentary and tries to scroll straight to this verse. If it can't find it, you'll land at the top of the chapter."),
+    toVerse,
+    h("a.link-accent", { href: guzikURL(r), target: "_blank", rel: "noopener" }, `Start at the top of ${refTitle(r)}`),
     h("p.credit", "The Enduring Word Bible Commentary by David Guzik · enduringword.com"));
 }
 
@@ -392,16 +398,16 @@ function openBuilder() {
 // Highlights tab
 // =====================================================================
 let hlSort = localStorage.getItem("selah.hlSort") || "newest";
-export function renderHighlights(root) {
+export function renderHighlights(root, embedded = false) {
   root.textContent = "";
   const list = [...S.reading.highlights].sort(hlSort === "bible"
     ? (a, b) => S.canonicalOrder(a) - S.canonicalOrder(b)
     : (a, b) => b.createdAt - a.createdAt);
   const all = list.map(S.highlightCopy).join("\n\n");
   root.append(h("div.page-head",
-    h("h1.page-title", "Highlights"),
+    embedded ? h("div.grow") : h("h1.page-title", "Highlights"),
     list.length && h("div.row",
-      h("button.round-btn.small", { onclick: () => { hlSort = hlSort === "bible" ? "newest" : "bible"; localStorage.setItem("selah.hlSort", hlSort); renderHighlights(root); }, "aria-label": "Sort" }, icon("sort")),
+      h("button.round-btn.small", { onclick: () => { hlSort = hlSort === "bible" ? "newest" : "bible"; localStorage.setItem("selah.hlSort", hlSort); renderHighlights(root, embedded); }, "aria-label": "Sort" }, icon("sort")),
       h("button.round-btn.small", { onclick: () => copyToClipboard(all, `Copied ${list.length} verses`), "aria-label": "Copy all" }, icon("copy")),
       navigator.share && h("button.round-btn.small", { onclick: () => navigator.share({ text: all }).catch(() => {}), "aria-label": "Share" }, icon("share")))));
   if (!list.length) {
@@ -413,7 +419,7 @@ export function renderHighlights(root) {
   list.forEach(hl => root.append(h("div.hl-row",
     h("button.hl-main", { onclick: () => copyToClipboard(S.highlightCopy(hl), `Copied ${hl.reference}`) },
       h("p.serif", hl.text), h("div.accent.small", hl.reference)),
-    h("button.hl-del", { onclick: () => confirmBox(`Remove the highlight on ${hl.reference}?`, "Remove", () => { S.removeHighlight(hl.id); Feed.refreshHighlights(); renderHighlights(root); }), "aria-label": "Remove" }, icon("trash")))));
+    h("button.hl-del", { onclick: () => confirmBox(`Remove the highlight on ${hl.reference}?`, "Remove", () => { S.removeHighlight(hl.id); Feed.refreshHighlights(); renderHighlights(root, embedded); }), "aria-label": "Remove" }, icon("trash")))));
 }
 
 // =====================================================================
@@ -633,4 +639,62 @@ function planWidget(plan) {
     h("div.row", ring(done / plan.days.length, 52, 5), body),
     today && h("button.btn.wide.slim", { onclick: () => Feed.startPlanDay(plan, today) },
       S.dayRefs(today).some(r => S.isPlanChapterDone(plan.id, today.day, r)) ? "Continue" : "Read Today's Plan"));
+}
+
+// =====================================================================
+// Journal: note editor and Journal tab
+// =====================================================================
+export function openNoteEditor(v, onDone) {
+  const existing = S.getNote(v.id);
+  const area = h("textarea.note-input", { placeholder: "What stands out to you? What is God saying here?", rows: 7 });
+  area.value = existing?.note || "";
+  const finish = () => { onDone && onDone(); Feed.refreshNotes?.(); };
+  const sheet = openSheet({
+    title: `Note on ${verseRef(v)}`,
+    full: true,
+    left: existing ? h("button.sheet-link.danger", { onclick: () => { S.deleteNote(v.id); sheet.close(); toast("Note deleted"); } }, "Delete") : null,
+    onClose: finish,
+    body: h("div.note-editor",
+      h("div.note-verse", h("p.serif", `\u201C${v.text.replace(/\n/g, " ")}\u201D`), h("div.accent.small", `${verseRef(v)} ${CFG.translation}`)),
+      area,
+      h("button.btn.wide", { onclick: () => { S.saveNote(v, area.value); sheet.close(); toast(area.value.trim() ? "Note saved" : "Note removed"); } }, "Save Note"),
+      h("p.muted.tiny.center", "At the end of the chapter, tap Copy Journal to paste every note into Notion as bullets.")),
+  });
+  setTimeout(() => { area.focus(); area.setSelectionRange(area.value.length, area.value.length); }, 320);
+}
+
+let journalSeg = localStorage.getItem("selah.journalSeg") || "notes";
+export function renderJournal(root) {
+  const keep = root.scrollTop;
+  root.textContent = "";
+  root.append(h("h1.page-title", "Journal"),
+    h("div.seg-page", segmented([["notes", "Notes"], ["highlights", "Highlights"]], journalSeg, k => {
+      journalSeg = k; localStorage.setItem("selah.journalSeg", k); renderJournal(root);
+    })));
+  const body = h("div");
+  root.append(body);
+  if (journalSeg === "highlights") renderHighlights(body, true);
+  else renderNotes(body);
+  root.scrollTop = keep;
+}
+
+function renderNotes(root) {
+  const chapters = S.chaptersWithNotes();
+  if (!chapters.length) {
+    root.append(h("div.empty", h("div.empty-icon", "📝"), h("h3", "No Notes Yet"),
+      h("p.muted", "While you read, tap Note on any verse to write what stands out. At the end of the chapter, Copy Journal puts them all on your clipboard as bullets, ready for Notion.")));
+    return;
+  }
+  root.append(h("p.muted.small.center", "Tap a note to edit it · Copy a chapter to paste into Notion"));
+  for (const r of chapters) {
+    const notes = S.notesForChapter(r);
+    root.append(h("div.journal-group",
+      h("div.row.journal-head",
+        h("div.grow", h("div.journal-title", refTitle(r)), h("div.muted.tiny", `${notes.length} note${notes.length === 1 ? "" : "s"}`)),
+        h("button.mini-btn.gold-btn", { onclick: () => copyJournal(notes, `Copied your ${refTitle(r)} journal`) }, icon("copy"), " Copy")),
+      ...notes.map(x => h("button.journal-entry", { onclick: () => openNoteEditor({ id: x.id, b: x.b, c: x.c, n: x.n, text: x.verseText }, () => renderJournal(document.getElementById("view-highlights"))) },
+        h("p.serif.small-serif", `\u201C${x.verseText.replace(/\n/g, " ")}\u201D`),
+        h("div.accent.tiny", `${verseRef(x)} ${CFG.translation}`),
+        h("div.journal-note", icon("pencil"), h("span", x.note))))));
+  }
 }

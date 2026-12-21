@@ -319,3 +319,25 @@ h2 { font-size: 22px; font-weight: 750; }
 .badge-emoji { font-size: 28px; }
 .highlight-widget { display: grid; gap: 10px; }
 .highlight-widget mark { background: rgba(255, 217, 120, 0.25); color: inherit; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 2px; }
+
+/* ---------- Journal ---------- */
+.note-slot:empty { display: none; }
+.note-preview { display: flex; gap: 8px; align-items: flex-start; text-align: left; font-size: 14px; line-height: 1.4; color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 217, 120, 0.1); border-left: 3px solid var(--gold); border-radius: 10px; padding: 10px 12px; max-width: 100%; }
+.note-preview .icon { color: var(--gold); margin-top: 2px; }
+.note-editor { display: grid; gap: 14px; }
+.note-verse { background: var(--panel); border-radius: 14px; padding: 14px; display: grid; gap: 8px; }
+.note-input { width: 100%; font: inherit; font-size: 17px; line-height: 1.45; color: #fff; background: var(--bg3); border: 1px solid var(--line); border-radius: 14px; padding: 14px; outline: none; resize: vertical; min-height: 170px; }
+.note-input:focus { border-color: rgba(242, 181, 68, 0.6); }
+.sheet-link.danger { color: #ff6b61; }
+.journal-btn { margin-top: 4px; background: var(--gold); }
+.reader-note { display: flex; gap: 8px; text-align: left; margin: 0 10px 8px 22px; padding: 8px 12px; border-left: 3px solid var(--gold); background: rgba(255, 217, 120, 0.08); border-radius: 8px; font-size: 14px; line-height: 1.4; }
+.reader-note .icon { color: var(--gold); margin-top: 2px; }
+.seg-page { margin: -6px 0 16px; }
+.journal-group { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin-bottom: 14px; display: grid; gap: 10px; }
+.journal-title { font-family: var(--serif); font-size: 21px; font-weight: 700; }
+.gold-btn { background: var(--gold); color: var(--ink); }
+.journal-entry { text-align: left; display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.small-serif { font-size: 15px; }
+.journal-note { display: flex; gap: 8px; font-size: 15px; line-height: 1.45; }
+.journal-note .icon { color: var(--gold); margin-top: 2px; }

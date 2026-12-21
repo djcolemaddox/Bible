@@ -148,3 +148,50 @@ export const dayKey = (d = new Date()) => {
 export const startOfDay = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 export const isWeekend = d => d.getDay() === 0 || d.getDay() === 6;
+
+// ---------- Guzik deep links ----------
+// Guzik's pages have no verse anchors, but they quote each verse (NKJV) in bold.
+// Safari can jump to a phrase on a page (#:~:text=...), so we pick a few distinctive
+// phrases from the KJV wording of the verse (very close to the NKJV) and let Safari
+// scroll to whichever it finds. If none match, the page simply opens at the top.
+const ARCHAIC = /^(thee|thou|thy|thine|ye|hath|doth|saith|art|shalt|wilt|hast|dost|unto|wherefore|lo|behold|verily|spake|begat|wist|wot|hither|thither|whither|yea|nay)$/i;
+const OLD_ENDING = /[a-z]{2,}(eth|est)$/i;
+
+export function guzikPhrases(kjvText) {
+  const clauses = String(kjvText).replace(/[\u2018\u2019\u201C\u201D"\[\]]/g, "")
+    .split(/[,.;:!?()\u2014]+/).map(c => c.trim().split(/\s+/).filter(Boolean)).filter(c => c.length >= 3);
+  const windows = [];
+  clauses.forEach((words, ci) => {
+    for (let size of [4, 3]) {
+      for (let i = 0; i + size <= words.length; i++) {
+        const w = words.slice(i, i + size);
+        if (w.some(x => ARCHAIC.test(x) || OLD_ENDING.test(x))) continue;
+        const score = w.reduce((s, x) => s + (x.length > 3 ? x.length : 0), 0) + (size === 4 ? 6 : 0);
+        windows.push({ text: w.join(" "), score, pos: ci * 100 + i, ci, from: i, to: i + size - 1 });
+      }
+    }
+  });
+  windows.sort((a, b) => b.score - a.score || a.pos - b.pos);
+  const picked = [];
+  for (const w of windows) {
+    // Spread the picks across the verse: no two phrases may share words.
+    if (picked.some(p => p.ci === w.ci && w.from <= p.to && p.from <= w.to)) continue;
+    picked.push(w);
+    if (picked.length === 3) break;
+  }
+  return picked.map(p => p.text);
+}
+
+/** Phrases from both the CSB (v.text) and the KJV, alternating, then the "(n)" section heading as a last resort. */
+export function guzikVerseURL(v, kjvText) {
+  const enc = s => encodeURIComponent(s).replace(/-/g, "%2D");
+  const csb = guzikPhrases(v.text || ""), kjv = guzikPhrases(kjvText || "");
+  const phrases = [];
+  for (let i = 0; i < 3; i++) {
+    for (const p of [csb[i], kjv[i]]) {
+      if (p && !phrases.some(q => q.toLowerCase() === p.toLowerCase())) phrases.push(p);
+    }
+  }
+  const directives = [...phrases, `(${v.n})`].map(p => `text=${enc(p)}`);
+  return `${guzikURL(v)}#:~:${directives.join("&")}`;
+}

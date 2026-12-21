@@ -5,7 +5,7 @@ import * as Feed from "./feed.js";
 import * as V from "./views.js";
 import { h, icon, toast } from "./ui.js";
 
-const TABS = { home: "home", read: "book", plans: "calendar", highlights: "highlighter", progress: "flame" };
+const TABS = { home: "home", read: "book", plans: "calendar", highlights: "pencil", progress: "flame" };
 let currentTab = "home";
 
 function showTab(name) {
@@ -18,7 +18,7 @@ function showTab(name) {
 function renderTab() {
   if (currentTab === "home") V.renderHome(document.getElementById("view-home"));
   if (currentTab === "plans") V.renderPlans(document.getElementById("view-plans"));
-  if (currentTab === "highlights") V.renderHighlights(document.getElementById("view-highlights"));
+  if (currentTab === "highlights") V.renderJournal(document.getElementById("view-highlights"));
   if (currentTab === "progress") V.renderProgress(document.getElementById("view-progress"));
 }
 
@@ -40,6 +40,7 @@ async function boot() {
   Feed.initFeed();
   Feed.setHooks({
     onContext: v => V.openVerseSheet(v),
+    onNote: (v, done) => V.openNoteEditor(v, done),
     onBook: r => V.openBookSheet(r),
     onPicker: () => V.openPicker(),
     onSearch: () => V.openSearch(),

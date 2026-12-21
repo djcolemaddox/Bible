@@ -1,10 +1,11 @@
 // The swipe feed: loads chapters in order, keeps your place, and renders the cards.
-import { CFG, DATA, book, refId, refTitle, sameRef, nextRef, prevRef, bg, guzikURL, verseRef, copyText } from "./data.js";
+import { CFG, DATA, book, refId, refTitle, sameRef, nextRef, prevRef, bg, guzikURL, guzikVerseURL, verseRef, copyText } from "./data.js";
+import { copyJournal } from "./journal.js";
 import * as API from "./api.js";
 import * as S from "./store.js";
 import { h, icon, toast, copyToClipboard } from "./ui.js";
 
-const hooks = {};   // set by main.js: onContext(verse), onBook(ref), onPicker(), onSearch(), onTab(name), showBadges()
+const hooks = {};   // set by main.js: onContext(verse), onNote(verse, done), onBook(ref), onPicker(), onSearch(), onTab(name), showBadges()
 export const setHooks = o => Object.assign(hooks, o);
 
 const feed = {
@@ -21,6 +22,8 @@ export const session = () => feed.session;
 export const currentRef = () => feed.current;
 
 let el, status, observer;
+const noteUpdaters = new Map();   // verse id → redraws that card's note
+export const refreshNotes = () => noteUpdaters.forEach(fn => fn());
 
 export function initFeed() {
   el = document.getElementById("feed");
@@ -143,6 +146,7 @@ function didScroll(id) {
     API.chapter(item.ref).then(c => API.trackView(c.fumsToken)).catch(() => {});
   } else if (item.type === "end") {
     feed.current = item.ref;
+    refreshEndCard(item.ref);
     S.markChapterRead(item.ref);
     if (feed.session) S.markPlanChapter(feed.session.planID, feed.session.day, item.ref);
     else S.updatePosition(nextRef(item.ref), 0);
@@ -168,6 +172,7 @@ function scrollToId(id, smooth = false) {
 // ---------- Rendering ----------
 function renderAll(targetId) {
   observer.disconnect();
+  noteUpdaters.clear();
   el.textContent = "";
   feed.currentId = null;
   appendCards(feed.items);
@@ -225,14 +230,27 @@ function verseCard(v) {
     setRail(copyBtn, "check", "Copied", true);
     setTimeout(() => setRail(copyBtn, "copy", "Copy", false), 1500);
   });
+  const noteEl = h("div.note-slot");
+  const noteBtn = railButton("pencil", "Note", false, () => openNote());
+  const showNote = () => {
+    const n = S.getNote(v.id);
+    setRail(noteBtn, "pencil", n ? "Noted" : "Note", !!n);
+    noteEl.textContent = "";
+    if (n) noteEl.append(h("button.note-preview", { onclick: e => { e.stopPropagation(); openNote(); } },
+      icon("pencil"), h("span", n.note.length > 140 ? n.note.slice(0, 140).trim() + "…" : n.note)));
+  };
+  const openNote = () => hooks.onNote?.(v, showNote);
+  noteUpdaters.set(v.id, showNote);
+  showNote();
   const card = h("article.card.verse-card", { style: { background: bg(v.b) } },
     h("div.verse-body",
       v.heading && h("div.verse-heading", v.heading),
       textEl,
-      h("div.verse-ref", h("span", verseRef(v)), h("span.pill", CFG.translation))),
-    h("div.rail", hlBtn, copyBtn,
+      h("div.verse-ref", h("span", verseRef(v)), h("span.pill", CFG.translation)),
+      noteEl),
+    h("div.rail", hlBtn, noteBtn, copyBtn,
       railButton("book", "Context", false, () => hooks.onContext?.(v)),
-      railButton("quote", "Guzik", false, () => window.open(guzikURL(v), "_blank"))),
+      railButton("quote", "Guzik", false, () => openGuzik(v))),
     progressBar(v),
     h("div.burst"));
 
@@ -250,11 +268,26 @@ function verseCard(v) {
   // Single tap → context, double tap → highlight.
   let tapTimer = null;
   card.addEventListener("click", e => {
-    if (e.target.closest(".rail, .progress")) return;
+    if (e.target.closest(".rail, .progress, .note-preview")) return;
     if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; toggle(); return; }
     tapTimer = setTimeout(() => { tapTimer = null; hooks.onContext?.(v); }, 260);
   });
   return card;
+}
+
+/** Opens Guzik's commentary for the chapter, jumping to this verse when Safari can find it. */
+export function openGuzik(v) {
+  const now = API.kjvVerseNow(v);
+  if (now) { window.open(guzikVerseURL(v, now), "_blank"); return; }
+  // Open the window right away (Safari only allows it during the tap), then point it at the verse.
+  const w = window.open("about:blank", "_blank");
+  const done = url => {
+    if (w && !w.closed) { try { w.location.href = url; return; } catch { /* fall through */ } }
+    window.open(url, "_blank");
+  };
+  Promise.race([API.kjvVerse(v), new Promise(r => setTimeout(() => r(null), 4000))])
+    .then(t => done(guzikVerseURL(v, t)))
+    .catch(() => done(guzikVerseURL(v, null)));   // no KJV? the CSB phrases still give it a shot
 }
 
 function renderVerseText(text, highlighted) {
@@ -341,11 +374,14 @@ function fillEndCard(card, r) {
   if (isLast && feed.nextFailed) footer = h("button.link-accent", { onclick: () => appendNext() }, `Couldn't load ${nx ? refTitle(nx) : "the next chapter"}. Tap to retry.`);
   else if (isLast && nx) footer = h("div.spinner.small");
   else footer = h("div.swipe-hint", icon("chevronUp"), h("span", nx ? `Swipe up for ${refTitle(nx)}` : "Swipe up to finish today's reading"));
+  const notes = S.notesForChapter(r);
   card.textContent = "";
   card.append(h("div.title-inner",
     h("div.spacer"),
     h("div.seal", "✓"),
     h("div.big-title.smaller", `${refTitle(r)} complete`),
+    notes.length ? h("button.btn.journal-btn", { onclick: () => copyJournal(notes, `Copied your ${refTitle(r)} journal`) },
+      icon("copy"), ` Copy Journal · ${notes.length} note${notes.length === 1 ? "" : "s"}`) : null,
     h("div.stats",
       stat(S.chaptersReadCount(), "chapters read"),
       stat(S.currentStreak(), "day streak"),
@@ -381,6 +417,11 @@ function fillPlanDone(card, planID, dayN) {
     h("div.bar", h("div", { style: { width: `${(S.completedCount(plan) / plan.days.length) * 100}%` } })),
     h("div.muted", `${S.completedCount(plan)} of ${plan.days.length} days`),
     day?.memorize && h("div.muted", `This week's memory verse: ${day.memorize.label}`),
+    (() => {
+      const notes = day ? S.dayRefs(day).flatMap(r => S.notesForChapter(r)) : [];
+      return notes.length ? h("button.btn.journal-btn", { onclick: () => copyJournal(notes, `Copied today's journal`) },
+        icon("copy"), ` Copy Today's Journal · ${notes.length} note${notes.length === 1 ? "" : "s"}`) : null;
+    })(),
     h("div.spacer"),
     next && next.day !== dayN && h("button.btn.wide", { onclick: () => startPlanDay(plan, next) }, `Keep going: Day ${next.day}`),
     h("button.btn.wide.ghost", { onclick: () => hooks.onTab?.("plans") }, "Back to Plans"),

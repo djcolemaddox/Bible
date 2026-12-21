@@ -1,10 +1,10 @@
 // Keeps Selah opening even with a weak or missing connection.
 // App files: network first (so updates show up), falling back to the saved copy.
 // Cross-reference data: saved copy first (it's big and rarely changes).
-const VERSION = "selah-v2";
+const VERSION = "selah-v4";
 const SHELL = [
   "./", "index.html", "styles.css", "config.js", "manifest.webmanifest",
-  "js/main.js", "js/data.js", "js/api.js", "js/store.js", "js/feed.js", "js/views.js", "js/ui.js",
+  "js/main.js", "js/data.js", "js/api.js", "js/store.js", "js/feed.js", "js/views.js", "js/ui.js", "js/journal.js",
   "data/BookContext.json", "data/ReadingPlans.json", "icons/icon-180.png", "icons/icon-192.png",
 ];
 
